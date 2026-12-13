@@ -13,6 +13,15 @@ Python + libusb 几行代码就能往屏幕上推画面。
 
 *实拍：时钟界面，每秒只刷新时钟区域。*
 
+## 项目定位
+
+这个仓库是 **协议与驱动库**，不是最终产品：
+
+* 提供 USB 协议实现（`mplcd.py`）、协议文档（`docs/protocol.md`）、校色/校方向工具
+* 正式软件（托盘、设置界面、widget、安装包）会放在独立仓库 `matrixplanet-app`
+* 其他项目可以按版本依赖本仓库：`pip install git+https://github.com/yuge-hk/matrixplanet-lcd`
+* 协议若有变化会发新版本，当前为 `v0.1.0`（已在真机验证）
+
 ## 能干什么
 
 * 时钟、日期
