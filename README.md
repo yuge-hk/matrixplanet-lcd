@@ -121,6 +121,7 @@ lcd.update_landscape(img, (120, 90, 240, 120))   # x, y, w, h
 | `examples/repo_card.py` | 二维码 + 仓库地址卡片 |
 | `examples/review_card.py` | 只显示仓库名的卡片（发评价用，不含二维码/网址） |
 | `examples/review_show.py` | 上面几个画面自动轮播，方便拍照 |
+| `examples/wallpaper.py` | 显示任意图片（自动 3:2 裁切，支持 contain） |
 
 ## 原理
 
