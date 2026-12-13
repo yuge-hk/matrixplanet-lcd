@@ -1,144 +1,130 @@
-# Protocol
+# 协议说明
 
-This is an unofficial description of the USB protocol used by the
-MatrixPlanet 3.5" USB secondary screen (matrix planet / 矩阵星球,
-[诸暨得悟智能科技](https://www.juzhenxingqiu.com/)), and by other
-screens built on the same **CH552 + custom firmware** design.
+本文是 **矩阵星球 3.5 寸 USB 副屏**（MatrixPlanet / 矩阵星球，
+[诸暨得悟智能科技](https://www.juzhenxingqiu.com/)）的非官方 USB 协议说明，
+同样适用于基于 **CH552 + 同一套自定义固件** 的其他小屏。
 
-Everything below was verified on real hardware (macOS, Apple Silicon) by
-disassembling the vendor's Windows client (`矩阵星球扩展屏.exe`,
-`UsbClient.cpp`) and by exercising the device with libusb.
+下面所有内容都在真机上验证过（macOS，Apple Silicon）：先反汇编官方 Windows
+客户端（`矩阵星球扩展屏.exe` 里的 `UsbClient.cpp`），再用 libusb 逐条实测。
 
-## USB identity
+## USB 设备信息
 
-| Field | Value | Notes |
+| 字段 | 值 | 说明 |
 |---|---|---|
-| VID:PID | `1209:0001` | also seen: `1209:0002` (vendor app log) |
-| Manufacturer | `MatrixPlanet` | string descriptor |
-| Product | `MatrixPlanet WinUSB` | "WinUSB" is the expected Windows driver |
-| Serial | `MP001` | placeholder, not unique |
-| bcdUSB | `0x0200` | full speed |
-| bcdDevice | `0x0136` | firmware 1.36 |
-| Power | 100 mA | bus powered |
-| Class | `0x00`, interface `0xFF/0x00/0x00` | vendor specific |
-| Endpoints | `0x02` bulk OUT, `0x83` bulk IN | 64-byte max packet |
-| MCU | **CH552** (WCH, 8051 core) | per vendor app log: `connected to CH552 LCD` |
+| VID:PID | `1209:0001` | 官方软件日志里也出现过 `1209:0002` |
+| 厂商字符串 | `MatrixPlanet` | 字符串描述符 |
+| 产品字符串 | `MatrixPlanet WinUSB` | “WinUSB” 是它期望的 Windows 驱动 |
+| 序列号 | `MP001` | 占位值，不唯一 |
+| bcdUSB | `0x0200` | USB 2.0 全速 |
+| bcdDevice | `0x0136` | 固件 1.36 |
+| 取电 | 100 mA | 总线供电 |
+| 设备类 | `0x00`，接口 `0xFF/0x00/0x00` | 厂商自定义类 |
+| 端点 | `0x02` bulk OUT，`0x83` bulk IN | 最大包 64 字节 |
+| 主控 | **CH552**（WCH，8051 内核） | 官方日志：`connected to CH552 LCD` |
 
-`1209` belongs to [pid.codes](https://pid.codes). PID `0x0001` is the
-"Test PID" (in-house use only), which tells you the firmware never got a
-properly assigned USB-IF VID/PID.
+`0x1209` 属于 [pid.codes](https://pid.codes)，PID `0x0001` 是它的
+“测试 PID”（仅限内部测试用）——也就是说这块屏并没有申请正式的 USB-IF VID/PID。
 
-## Framing
+## 通信方式
 
-Two bulk pipes, no HID reports:
+两个 bulk 管道，没有 HID 报告：
 
-* Host → device: **bulk OUT** `0x02`
-* Device → host: **bulk IN** `0x83`
+* 主机 → 设备：**bulk OUT** `0x02`
+* 设备 → 主机：**bulk IN** `0x83`
 
-Every command is a short ASCII header written to `0x02`, followed (for
-image commands) by pixel data. The device answers on `0x83` with a single
-status byte. Reading 1 byte is enough; libusb/WinUSB drops the rest of the
-packet, so read 64 and take byte 0 if that is easier.
+每条命令都是往 `0x02` 写一段很短的 ASCII 头，图像命令后面再跟像素数据；
+设备在 `0x83` 上回一个状态字节。读 1 字节就够；libusb/WinUSB 会丢掉包里剩余
+数据，所以图省事读 64 字节取第 0 个也行。
 
-| Command | Bytes to OUT `0x02` | Device replies | Meaning |
+| 命令 | 发送到 OUT `0x02` | 设备应答 | 含义 |
 |---|---|---|---|
-| Full frame | `"IMF0"` (4) | `0xA0` | ready for `320*480*2` bytes |
-| | pixel data (307200) | `0xAF` | frame displayed |
-| Region | `"RCF0"` + `x,y,w,h` as 4×u16 LE (12 total) | `0xA0` | ready for `w*h*2` bytes |
-| | pixel data | `0xAF` | region displayed |
-| Brightness | `"DIM0"` + `duty` (5) | `0xB0` | duty = `round(percent*255/100)` |
-| Heartbeat | `"HBT0"` (4) | `0xB1` | keep-alive |
+| 整帧 | `"IMF0"`（4 字节） | `0xA0` | 准备接收 `320*480*2` 字节 |
+| | 像素数据（307200 字节） | `0xAF` | 整帧显示完成 |
+| 局部 | `"RCF0"` + `x,y,w,h` 四个 u16 小端（共 12 字节） | `0xA0` | 准备接收 `w*h*2` 字节 |
+| | 像素数据 | `0xAF` | 区域显示完成 |
+| 亮度 | `"DIM0"` + `duty`（5 字节） | `0xB0` | duty = 百分比 × 255 / 100 |
+| 心跳 | `"HBT0"`（4 字节） | `0xB1` | 保活 |
 
-Status bytes must match exactly. The vendor code retries a command up to
-three times on timeout; a mismatched byte is a protocol error (the vendor
-app logs `expected 0x.. got 0x..`).
+状态字节必须完全匹配。官方代码在超时时最多重试 3 次；状态不对则视为协议错误
+（日志里是 `expected 0x.. got 0x..`）。
 
-### Pixel format
+### 像素格式
 
-* **RGB565, big-endian**: first byte = high byte of the 16-bit value.
-  A pure red pixel is `F8 00`, pure blue is `00 1F`.
-* Framebuffer is **320 wide × 480 high**, row-major, no padding, no headers.
-* Full frame = 307200 bytes. At full speed (~1 MB/s usable) this takes
-  roughly 0.3–0.9 s, so full frames are for initial paint only; use
-  `RCF0` for updates (a 120×80 region is ~19 KB, a few tens of ms).
-* Out-of-range rectangles are rejected by the host code
-  (`x+w <= 320`, `y+h <= 480`); the device itself is not consulted.
+* **大端 RGB565**：先发高字节。纯红是 `F8 00`，纯蓝是 `00 1F`。
+* 显存 **宽 320 × 高 480**，行优先，无填充、无头。
+* 整帧 307200 字节。全速下（实际约 1 MB/s）需要约 0.3–0.9 秒，所以整帧只用于
+  首次绘制，更新请用 `RCF0`（120×80 的区域约 19 KB，几十毫秒）。
+* 越界矩形由主机侧拒绝（`x+w <= 320`、`y+h <= 480`），设备本身不做检查。
 
-## Orientation
+## 方向
 
-The glass is mounted so the screen is normally **viewed in landscape
-(480×320)**, while the device framebuffer stays portrait (320×480). The
-device scans the buffer out rotated **90° counter-clockwise**.
+玻璃是横着装配的，所以用户正常看到的是 **横屏 480×320**，而设备显存是竖屏
+320×480。设备会把缓冲区**逆时针旋转 90°** 扫屏输出。
 
-Consequence, verified with a four-corner colour test:
+用四角色块实测得到的关系：
 
 ```
-design (landscape)        buffer sent to device      what the user sees
-  R . . G                     B R                     (rot90 ccw of buffer)
-  .  .  .        rotate CW    . .          rotate CW
-  B . . Y      ---------->    . .        <----------  = original design
+设计稿（横屏）              发给设备的缓冲            用户看到
+  R . . G                     B R
+  .  .  .        顺时针转      . .        逆时针转     = 原设计稿
+  B . . Y      ---------->    . .        <----------
                               Y G
 ```
 
-* To show a 480×320 image: `buffer = design.rotate(-90, expand=True)`
-  (Pillow: negative angle = clockwise).
-* Landscape rect `(x, y, w, h)` maps to buffer rect
-  `(320 - y - h, x, h, w)`.
+* 要显示 480×320 的图：`buffer = design.rotate(-90, expand=True)`
+  （Pillow 里负角度是顺时针）。
+* 横屏矩形 `(x, y, w, h)` 对应缓冲区矩形 `(320 - y - h, x, h, w)`。
 
-## Keep-alive
+## 保活
 
-The panel blanks if the host stops talking to it. The vendor app sends
-`HBT0` on a timer; about one heartbeat per second keeps the picture on.
-Exact timeout was not measured.
+主机停止通信后屏幕会熄。官方程序用定时器发 `HBT0`；大约每秒一次即可保持常亮。
+具体超时时间没有精确测量。
 
-## Throughput / timing notes
+## 吞吐与耗时
 
-Measured on a MacBook (full-speed bus, hub in between):
+在 MacBook 上实测（全速总线，中间隔了扩展坞）：
 
-| Action | Time |
+| 操作 | 耗时 |
 |---|---|
-| `HBT0` round trip | < 2 ms |
-| full 320×480 frame | ~0.5–0.9 s |
-| 120×80 region | ~10–20 ms |
-| vendor app | 30 fps request, dirty-rect updates, "fps=17–20" in practice |
+| `HBT0` 往返 | < 2 ms |
+| 整帧 320×480 | 约 0.5–0.9 s |
+| 120×80 区域 | 约 10–20 ms |
+| 官方程序 | 请求 30 fps，按脏矩形更新，实际日志里 17–20 fps |
 
-Host code should write in chunks (16 KB is a good size) — a single
-307200-byte transfer also works with libusb, but chunking keeps error
-handling and latency sane.
+主机侧建议分块写（16 KB 一块比较合适）——libusb 一次传 307200 字节也能工作，
+但分块更容易做错误处理和延迟控制。
 
-## Reverse-engineering notes
+## 逆向记录
 
-Reproduction, in case you want to check a different firmware:
+想验证别的固件时，可以这样复现：
 
 ```bash
 strings -a -n 4 矩阵星球扩展屏.exe | grep -E 'IMF0|RCF0|DIM0|HBT0'
 objdump -d --no-show-raw-insn 矩阵星球扩展屏.exe > dis.txt
-grep -n '# 0x140038a' dis.txt     # xrefs to the command literals
+grep -n '# 0x140038a' dis.txt     # 找命令字面量的引用
 ```
 
-The four command strings sit back-to-back in `.rdata` at VA `0x140038AE0`
-(`IMF0`, `RCF0`, `DIM0`, `HBT0`). The send routine loads them as a 32-bit
-immediate, and the code around it contains:
+四条命令字符串在 `.rdata` 里紧挨着，VA 是 `0x140038AE0`
+（`IMF0`、`RCF0`、`DIM0`、`HBT0`）。发送函数把它们当 32 位立即数加载，
+周边代码里可以看到：
 
-* `x + w <= 0x140` (320) and `y + h <= 0x1E0` (480) checks;
-* full-frame path: `"IMF0"`, expect `0xA0`, write `w*h*2`, expect `0xAF`;
-* region path: `"RCF0"` + u16 LE x/y/w/h, same handshake;
-* brightness: `duty = percent * 255 / 100` (compiled as
-  `imul 0xff` + magic-number division by 100), expect `0xB0`;
-* heartbeat: `"HBT0"`, expect `0xB1`;
-* status read = `WinUsb_ReadPipe(0x83, 1 byte)` and compare.
+* `x + w <= 0x140`（320）、`y + h <= 0x1E0`（480）的越界检查；
+* 整帧路径：`"IMF0"` → 等 `0xA0` → 写 `w*h*2` → 等 `0xAF`；
+* 区域路径：`"RCF0"` + u16 小端的 x/y/w/h，握手相同；
+* 亮度：`duty = percent * 255 / 100`（编译成了 `imul 0xff` + 对 100 的魔数除法），
+  等 `0xB0`；
+* 心跳：`"HBT0"`，等 `0xB1`；
+* 读状态 = `WinUsb_ReadPipe(0x83, 1 字节)` 后比较。
 
-The vendor app also exposes a local HTTP server on `127.0.0.1:8080`
-(`/api/settings`, `/api/themes/*`) and uses a virtual display driver
-(`MttVDD`) to create a 480×320 monitor which it captures and streams.
+官方程序还会在 `127.0.0.1:8080` 起一个本地 HTTP 服务
+（`/api/settings`、`/api/themes/*`），并用虚拟显示器驱动（`MttVDD`）创建一个
+480×320 的虚拟屏，截屏后按脏矩形推给设备。
 
-## Compatibility / risk
+## 兼容性与风险
 
-* Only tested with `1209:0001` (and the vendor app's `1209:0002`).
-  Firmware revisions may change status bytes or geometry — always run
-  `HBT0` first and check for `0xB1`.
-* No firmware-update, flash or erase command was found in the vendor
-  binary; this driver only writes the framebuffer and the backlight PWM.
-* The device is a "test" PID: unrelated future hardware could reuse
-  `1209:0001`. Match on the product string if you care.
-* Not affiliated with the vendor. Use at your own risk.
+* 只在 `1209:0001`（以及官方日志里的 `1209:0002`）上验证过。固件版本不同可能
+  改状态码或分辨率——务必先发 `HBT0`，确认能回 `0xB1`。
+* 官方二进制里没有找到刷固件、擦除之类的命令；本项目只写显存和背光 PWM。
+* 设备用的是“测试 PID”，将来别的硬件也可能占用 `1209:0001`。介意的话请再匹配
+  产品字符串。
+* 与厂商无关，使用风险自负。
