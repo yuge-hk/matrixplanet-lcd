@@ -4,6 +4,13 @@ A small, dependency-light **userspace driver for the MatrixPlanet / CH552
 320×480 USB secondary screen** (“矩阵星球 3.5 寸副屏”), with the USB protocol
 reverse engineered from the vendor's Windows client.
 
+> 如果你手上是 **MatrixPlanet / 矩阵星球 3.5 寸 USB 副屏**（官方软件叫
+> `MatrixPlanet-3.5.x-Setup.exe`，淘宝上几十块的那款“免装 AIDA64 机箱副屏”），
+> 这个项目就是给它的：不用装厂商软件、不用 Windows，Mac/Linux 直接推画面。
+>
+> Keywords: MatrixPlanet, 矩阵星球, 3.5寸副屏, 机箱副屏, CH552, USB LCD,
+> USB secondary screen, 1209:0001, reverse engineering, libusb, macOS.
+
 No kernel driver, no Windows, no vendor app: a few lines of Python push
 RGB565 frames over USB from macOS, Linux or Windows.
 
