@@ -9,6 +9,10 @@ Python + libusb 几行代码就能往屏幕上推画面。
 > `MatrixPlanet-3.5.x-Setup.exe`，淘宝上几十块的那款“免装 AIDA64 机箱副屏”），
 > 这个项目就是给它的。
 
+![mplcd 在矩阵星球 3.5 寸副屏上运行的时钟界面](docs/images/clock.jpg)
+
+*实拍：时钟界面，每秒只刷新时钟区域。*
+
 ## 能干什么
 
 * 时钟、日期
