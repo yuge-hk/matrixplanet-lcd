@@ -62,6 +62,10 @@ python3 examples/hello.py
 python3 examples/clock.py       # partial-update demo
 python3 examples/repo_card.py   # QR code + URL card
 python3 examples/review_card.py # review-friendly card: repo name only (no QR/URL)
+python3 examples/stats.py       # live CPU / memory / network monitor
+python3 examples/todo_demo.py   # Todoist-style list (mock data)
+python3 examples/stock.py       # virtual stock ticker (simulated)
+python3 examples/review_show.py # cycle all of the above, for demo photos
 ```
 
 Create your own UI with Pillow on a 480×320 canvas and call
