@@ -1,132 +1,179 @@
 # mplcd
 
-A small, dependency-light **userspace driver for the MatrixPlanet / CH552
-320×480 USB secondary screen** (“矩阵星球 3.5 寸副屏”), with the USB protocol
-reverse engineered from the vendor's Windows client.
+**矩阵星球 3.5 寸 USB 副屏（CH552 方案）的用户态驱动**，USB 协议逆向自官方 Windows 客户端。
 
-> 如果你手上是 **MatrixPlanet / 矩阵星球 3.5 寸 USB 副屏**（官方软件叫
+不用装厂商软件、不用 AIDA64、不用内核驱动：macOS / Linux / Windows 上用
+Python + libusb 几行代码就能往屏幕上推画面。
+
+> 如果你手上是 **MatrixPlanet / 矩阵星球 3.5 寸副屏**（官方安装包叫
 > `MatrixPlanet-3.5.x-Setup.exe`，淘宝上几十块的那款“免装 AIDA64 机箱副屏”），
-> 这个项目就是给它的：不用装厂商软件、不用 Windows，Mac/Linux 直接推画面。
->
-> Keywords: MatrixPlanet, 矩阵星球, 3.5寸副屏, 机箱副屏, CH552, USB LCD,
-> USB secondary screen, 1209:0001, reverse engineering, libusb, macOS.
+> 这个项目就是给它的。
 
-No kernel driver, no Windows, no vendor app: a few lines of Python push
-RGB565 frames over USB from macOS, Linux or Windows.
+## 能干什么
 
-```python
-from PIL import Image
-from mplcd import LCD
+* 时钟、日期
+* CPU / 内存 / 网速 实时监控
+* Todoist 待办列表
+* 股票行情（模拟数据演示）
+* 任意 480×320 的图：自己用 Pillow 画什么就显示什么
 
-with LCD() as lcd:
-    lcd.brightness(70)
-    lcd.show_landscape(Image.open("todo.png"))   # 480x320 image
-    lcd.keepalive(seconds=60)
-```
+整帧约 0.5–0.9 秒；之后用局部刷新（`RCF0`）只发变化的区域，时钟、监控这类
+界面很流畅，不会整屏闪。
 
-## Features
+## 支持设备
 
-* 🔌 pure `libusb` (via `ctypes`) — nothing to compile
-* 🖼 full frames (`IMF0`) and **partial updates** (`RCF0`), so a clock or a
-  todo list only ships the pixels that changed
-* 💡 backlight control (`DIM0`, 0–100 %)
-* ❤️ keep-alive thread (`HBT0`) so the panel does not blank
-* 🧭 landscape helpers that hide the panel's 90° rotation
-* 📄 protocol documented byte-for-byte in [`docs/protocol.md`](docs/protocol.md)
+已实测：
 
-## Install
+* 矩阵星球 3.5 寸副屏，USB ID `1209:0001`，固件 1.36，主控 CH552
+* 官方软件日志里还出现过 `1209:0002`，协议应该一致
+
+判断方法：跑一下 `tools/probe.py`，能收到 `0xB1` 就说明是同一套协议。
+
+> `0x1209` 是 [pid.codes](https://pid.codes) 的共用 VID，`0x0001` 是它的
+> “测试 PID”，所以光看 ID 不能确定型号，最好再对一下产品名和端点。
+
+## 安装
+
+macOS：
 
 ```bash
-# macOS
 brew install libusb
 python3 -m pip install pillow
+```
 
-# Debian/Ubuntu
+Debian / Ubuntu：
+
+```bash
 sudo apt install libusb-1.0-0
 python3 -m pip install pillow
 ```
 
-Linux also needs the udev rule so a normal user can open the device:
+Linux 下普通用户需要 udev 规则：
 
 ```bash
 sudo cp udev/99-matrixplanet.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
-## Quick start
+Windows：需要先给设备装 WinUSB 驱动（例如用 [Zadig](https://zadig.akeo.ie/)
+选 `1209:0001` → WinUSB），然后 `pip install pillow libusb`。Windows 上更推荐
+直接用官方软件，本项目主要面向 macOS / Linux。
+
+## 快速开始
 
 ```bash
-python3 tools/probe.py          # is it there? HBT0 -> 0xB1
-python3 examples/test_pattern.py
-python3 examples/hello.py
-python3 examples/clock.py       # partial-update demo
-python3 examples/repo_card.py   # QR code + URL card
-python3 examples/review_card.py # review-friendly card: repo name only (no QR/URL)
-python3 examples/stats.py       # live CPU / memory / network monitor
-python3 examples/todo_demo.py   # Todoist-style list (mock data)
-python3 examples/stock.py       # virtual stock ticker (simulated)
-python3 examples/review_show.py # cycle all of the above, for demo photos
+git clone https://github.com/yuge-hk/matrixplanet-lcd
+cd matrixplanet-lcd
+
+python3 tools/probe.py            # 探测设备并握手，HBT0 -> 0xb1
+python3 examples/test_pattern.py  # 校色 + 校方向
+python3 examples/clock.py         # 时钟（演示局部刷新）
+python3 examples/hello.py         # 渐变 + 文字
 ```
 
-Create your own UI with Pillow on a 480×320 canvas and call
-`show_landscape()`. For incremental redraws:
+## 自己画界面
+
+设计稿按 **480×320 横屏**来画，驱动会自动处理屏幕的 90° 旋转：
 
 ```python
-lcd.update_landscape(img, (120, 90, 240, 120))   # only this box is sent
+from PIL import Image, ImageDraw
+from mplcd import LCD
+
+img = Image.new("RGB", (480, 320), (10, 10, 14))
+d = ImageDraw.Draw(img)
+d.text((20, 20), "Hello", fill=(255, 255, 255))
+
+with LCD() as lcd:
+    lcd.brightness(80)          # 0-100
+    lcd.show_landscape(img)     # 整帧
+    lcd.keepalive(seconds=60)   # 定时发心跳，防止息屏
 ```
 
-## How it works
+只刷新变化的区域（坐标是横屏坐标）：
 
-The screen is a CH552 USB MCU with a 320×480 RGB565 framebuffer. The
-device exposes two bulk endpoints and speaks four 4-byte ASCII commands:
+```python
+lcd.update_landscape(img, (120, 90, 240, 120))   # x, y, w, h
+```
 
-| Command | Header | Reply | Payload |
+## 示例
+
+| 文件 | 内容 |
+|---|---|
+| `examples/hello.py` | 渐变 + 文字 |
+| `examples/clock.py` | 时钟，每秒只刷时钟区域 |
+| `examples/stats.py` | CPU / 内存 / 网速（读 macOS 原生命令，无额外依赖） |
+| `examples/todo_demo.py` | Todoist 风格待办列表（示例数据） |
+| `examples/stock.py` | 虚拟股票行情（随机游走模拟） |
+| `examples/test_pattern.py` | 四角色块 + 色条，用来校验颜色和方向 |
+| `examples/repo_card.py` | 二维码 + 仓库地址卡片 |
+| `examples/review_card.py` | 只显示仓库名的卡片（发评价用，不含二维码/网址） |
+| `examples/review_show.py` | 上面几个画面自动轮播，方便拍照 |
+
+## 原理
+
+屏幕是一颗 CH552（WCH 8051 内核）USB 单片机，带 320×480 的 RGB565 显存。
+设备只有两个 bulk 端点，靠四条 4 字节 ASCII 命令通信：
+
+| 命令 | 发送内容 | 设备应答 | 说明 |
 |---|---|---|---|
-| full frame | `IMF0` | `0xA0` | 320·480·2 bytes, then `0xAF` |
-| region | `RCF0` + x,y,w,h (u16 LE) | `0xA0` | w·h·2 bytes, then `0xAF` |
-| brightness | `DIM0` + duty | `0xB0` | — |
-| heartbeat | `HBT0` | `0xB1` | — |
+| 整帧 | `IMF0` | `0xA0` | 回 `0xA0` 后发 320·480·2 字节，再回 `0xAF` |
+| 局部 | `RCF0` + x/y/w/h（各 u16 小端） | `0xA0` | 发 w·h·2 字节，再回 `0xAF` |
+| 亮度 | `DIM0` + duty（0-255） | `0xB0` | duty = 百分比 × 255 / 100 |
+| 心跳 | `HBT0` | `0xB1` | 不推流时定时发，否则屏幕会熄 |
 
-Pixels are **big-endian RGB565**, and the panel displays the buffer rotated
-90° counter-clockwise (the glass is mounted landscape). Full details,
-including how the protocol was recovered from the vendor binary, are in
-[`docs/protocol.md`](docs/protocol.md).
+像素是**大端 RGB565**（纯红是 `F8 00`）。设备会把缓冲区**逆时针旋转 90°** 显示，
+所以外壳横屏使用时，设计稿转 90° 再发即可（`show_landscape()` 已经封装）。
 
-## Supported hardware
+完整协议、逆向过程和复现方法见 [`docs/protocol.md`](docs/protocol.md)。
 
-Tested with:
+## 常见问题
 
-* “矩阵星球 3.5 寸副屏” (MatrixPlanet 3.5" USB secondary screen),
-  `1209:0001`, firmware 1.36, CH552.
+**找不到设备？**
+换一根支持数据的线/换一个 USB 口，先跑 `tools/probe.py`；Windows 需要 WinUSB 驱动。
 
-Likely compatible with other screens advertising
-`1209:0002` (the vendor app's log shows that PID) and with clones built on
-the same CH552 reference design. Run `tools/probe.py` first: if `HBT0`
-answers `0xB1`, you are probably good.
+**屏幕黑屏？**
+先发 `HBT0` 试试，设备闲下来会自动熄屏；`keepalive()` 会定时发。
 
-`0x1209` is the [pid.codes](https://pid.codes) shared vendor ID and `0x0001`
-is its “Test PID”, so the VID/PID is not a reliable model identifier.
+**颜色不对（红蓝反了）？**
+说明字节序用错了，本项目固定大端：先发高字节。
 
-## Caveats
+**画面错位 / 只显示一块？**
+检查坐标是不是 `x+w<=320`、`y+h<=480`，以及传的是缓冲区坐标还是横屏坐标。
 
-* Unofficial, reverse engineered, **not affiliated** with the vendor.
-* The driver only writes the framebuffer and the backlight; no flash or
-  firmware-update command was found. Still, use at your own risk.
-* The panel blanks when the host goes quiet — keep sending `HBT0`
-  (`keepalive()` does it for you).
-* Full frames take ~0.5–0.9 s over 12 Mb/s; prefer `RCF0` for updates.
+**Linux 报权限错误？**
+装 `udev/99-matrixplanet.rules`，重新插拔。
 
-## 中文说明
+**会和官方软件冲突吗？**
+同一个设备同时只能被一个进程占用；先退出官方软件（或本项目的进程）再切换。
 
-这是一个 **矩阵星球 3.5 寸 USB 副屏（CH552 方案）的逆向驱动**，在 macOS 上
-不需要装任何厂商软件或内核驱动，用 Python + libusb 就能直接往屏幕上推画面。
+## 注意事项
 
-* 屏幕是 320×480、RGB565（大端），外壳是横屏使用（480×320），设备会把
-  缓冲区逆时针转 90° 显示——`show_landscape()` 已经帮你处理了。
-* 四条命令：`IMF0` 整帧、`RCF0` 局部刷新、`DIM0` 亮度、`HBT0` 心跳。
-* 不推流时屏幕会熄，记得定时发 `HBT0`（`keepalive()` 已封装）。
-* 协议细节和逆向过程见 [`docs/protocol.md`](docs/protocol.md)。
+* 本项目为个人逆向，**与厂商无关**，也不提供任何官方支持。
+* 只做显存和背光控制，未发现刷固件/擦除类命令；但仍请自行评估风险。
+* 设备使用的是 pid.codes 的“测试 PID”，不同批次固件可能改状态码或分辨率，
+  升级固件后请先跑 `probe.py` 验证。
+* 仅供学习交流，请勿用于商业侵权用途。
 
-## License
+## 目录结构
 
-MIT — see [LICENSE](LICENSE).
+```
+matrix-lcd/
+├── mplcd.py                 # 驱动
+├── docs/protocol.md         # 协议与逆向记录
+├── examples/                # 各种界面示例
+├── tools/probe.py           # 设备探测
+├── udev/                    # Linux udev 规则
+├── requirements.txt
+└── LICENSE
+```
+
+## 协议是怎么逆出来的
+
+官方 Windows 程序（`矩阵星球扩展屏.exe`）里有 `UsbClient.cpp` 的日志字符串，
+用 `strings` 找出 `IMF0/RCF0/DIM0/HBT0`，再用 `objdump` 定位引用它们的代码，
+就能还原出上面这张命令表。具体步骤写在 [`docs/protocol.md`](docs/protocol.md)
+的“逆向记录”一节，换别的固件也能照着验证。
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。
